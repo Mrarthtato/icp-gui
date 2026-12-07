@@ -1,4 +1,4 @@
-"""Offline tests for browser discovery and extension setup (icp/gui/browsers.py), against a
+"""Offline tests for browser discovery and extension setup (icp_gui/browsers.py), against a
 fake home directory.
 
 Run: .venv/bin/python -m unittest tests.test_gui_browsers
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from icp.gui import browsers as b
+from icp_gui import browsers as b
 
 ZEN = next(s for s in b.SPECS if s.key == "zen")
 CHROME = next(s for s in b.SPECS if s.key == "chrome")

@@ -22,13 +22,13 @@ import threading
 import zipfile
 from pathlib import Path
 
-from .setup import REPO
+from .setup import CORE
 
 FIREFOX, CHROMIUM = "firefox", "chromium"
 SYSTEM, FLATPAK, SNAP = "system", "flatpak", "snap"
 HOST_NAME = "org.icp.native"
 GECKO_ID = "icp-linux@local"     # browser_specific_settings.gecko.id in extension/manifest.json
-EXTENSION_DIR = REPO / "extension"
+EXTENSION_DIR = CORE / "extension"
 FLATPAK_TALK = "org.freedesktop.Flatpak"
 
 
@@ -285,7 +285,7 @@ def _data_home() -> Path:
 def host_wrapper(anisette_url: str) -> Path:
     """A launcher for the native host that carries the anisette URL, since a browser started
     from the desktop doesn't see shell variables (background syncs need it)."""
-    target = REPO / "host" / "icp-host.sh"
+    target = CORE / "host" / "icp-host.sh"
     target.chmod(target.stat().st_mode | 0o111)
     f = _data_home() / "icp" / "icp-host.sh"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -409,7 +409,7 @@ def any_connected(installs=None) -> tuple[int, int]:
 
 
 def manual_command(ext_id: str = "") -> str:
-    return f"{shlex.quote(str(REPO / 'host' / 'install.sh'))} {ext_id or '<EXTENSION_ID>'}"
+    return f"{shlex.quote(str(CORE / 'host' / 'install.sh'))} {ext_id or '<EXTENSION_ID>'}"
 
 
 # --- keeping the add-on in Firefox-family browsers -----------------------------------------

@@ -3,7 +3,7 @@ it reads the same encrypted vault and Hide My Email cache, and `Sync now` runs `
 child process so pacing, locking and backoff stay in one place. Signing in stays in the terminal
 (`icp login`) - its passcode step is irreversible after too many wrong tries.
 
-Needs PySide6: pip install -e '.[gui]'"""
+Needs PySide6 and icp (iCloud-Keychain-for-Linux); see the README."""
 
 from __future__ import annotations
 
@@ -27,8 +27,7 @@ try:
 except ImportError:  # pragma: no cover - reported by main()
     QApplication = None
 
-from .. import paths
-from ..totp import generate as totp_generate
+from icp import api
 from . import model
 from .widgets import Card, Row, Switch, icon, pill, repolish, rounded
 
@@ -273,7 +272,7 @@ class CredentialView(QWidget):
         """Refresh the one-time code and its countdown (called every second)."""
         if not self._cred or not self._cred.totp:
             return
-        code = totp_generate(self._cred.totp)
+        code = api.totp(self._cred) or {}
         if not code:
             self.code.value.setText("unavailable")
             return
@@ -304,7 +303,7 @@ class CredentialView(QWidget):
             self.password.flash()
 
     def copy_code(self) -> None:
-        code = totp_generate(self._cred.totp) if self._cred else {}
+        code = (api.totp(self._cred) or {}) if self._cred else {}
         if code:
             self._w.copy(code["code"], "Verification code")
             self.code.flash()
@@ -569,21 +568,17 @@ class MainWindow(QMainWindow):
 
     # --- data ---
     def reload(self) -> None:
-        from ..hme.store import load_aliases
-        from ..vault.store import load_vault
-
-        vault = paths.vault_file()
-        self._vault_mtime = vault.stat().st_mtime if vault.exists() else None
+        self._vault_mtime = api.sync_status().vault_mtime
         try:
-            self.creds = load_vault().all()
-        except Exception as e:  # noqa: BLE001 - keyring locked/unavailable: say so, don't crash
+            self.creds = api.credentials()
+        except api.Unavailable as e:  # keyring locked/unavailable: say so, don't crash
             self.creds = []
             QMessageBox.critical(self, "Could not open the vault",
                                  f"The password vault could not be decrypted:\n\n{e}\n\n"
                                  "Make sure your login keyring is unlocked.")
         try:
-            self.aliases = load_aliases()
-        except Exception:  # noqa: BLE001 - the alias cache is optional
+            self.aliases = api.aliases()
+        except api.Unavailable:  # the alias cache is optional
             self.aliases = []
         counts = model.section_counts(self.creds, self.aliases)
         for row in range(self.sections.count()):
@@ -631,7 +626,7 @@ class MainWindow(QMainWindow):
     def _show_empty(self, section: str, query: str) -> None:
         if query:
             msg = f"No results for “{query}”"
-        elif not paths.session_file().exists():
+        elif not api.sync_status().signed_in:
             msg = "Not signed in\n\nRun  icp login  in a terminal, then come back."
         elif section == "hme":
             msg = ("No Hide My Email addresses yet\n\n"
@@ -658,8 +653,7 @@ class MainWindow(QMainWindow):
         if self.detail.currentWidget() is self.cred_page:
             self.cred_view.tick()
         if int(time.time()) % 5 == 0:
-            vault = paths.vault_file()
-            mtime = vault.stat().st_mtime if vault.exists() else None
+            mtime = api.sync_status().vault_mtime
             if mtime != self._vault_mtime and self._sync is None:
                 self.reload()  # a sync from the browser helper or a terminal landed
             else:
@@ -681,8 +675,9 @@ class MainWindow(QMainWindow):
         if self._sync is not None:
             return
         proc = QProcess(self)
-        proc.setProgram(sys.executable)
-        proc.setArguments(["-m", "icp", "sync"])
+        program, *arguments = api.sync_command()
+        proc.setProgram(program)
+        proc.setArguments(arguments)
         if self.anisette_url:
             env = QProcessEnvironment.systemEnvironment()
             env.insert("ICP_ANISETTE_URL", self.anisette_url)
@@ -708,7 +703,7 @@ class MainWindow(QMainWindow):
         last = (err.splitlines() or [""])[-1].removeprefix("error: ")
         if code == 0:
             self.toast.show_message(out.splitlines()[0] if out else "Synced", 4000)
-        elif code == 75:  # EXIT_SKIPPED: paced, busy or waiting for a login
+        elif code == api.EXIT_SKIPPED:  # EXIT_SKIPPED: paced, busy or waiting for a login
             self.toast.show_message(f"Sync {last}" if last else "Sync skipped", 5000)
         else:
             QMessageBox.warning(self, "Sync failed", last or "The sync did not complete.")
@@ -797,7 +792,7 @@ class MainWindow(QMainWindow):
 def main(argv=None) -> int:
     if QApplication is None:
         print("error: the desktop app needs PySide6 - install it with: "
-              "pip install -e '.[gui]'", file=sys.stderr)
+              "pip install -e .", file=sys.stderr)
         return 1
     app = QApplication(sys.argv if argv is None else argv)
     app.setApplicationName("iCloud Passwords")

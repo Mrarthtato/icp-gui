@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import time
 
-from .. import paths, ratelimit
-from ..vault.host import Credential, is_wifi_password
+from icp import api
+from icp.api import Credential, is_wifi_password
 
 # Sidebar sections: (key, label). "all" is every login except Wi-Fi networks, as in the
 # Passwords app; Wi-Fi has its own section.
@@ -94,16 +94,14 @@ def relative_time(ts: float | None, now: float | None = None) -> str:
     return f"{days} day{'s' if days != 1 else ''} ago"
 
 
-def sync_status(state: dict | None = None, now: float | None = None) -> tuple[str, bool]:
+def sync_status(st: api.SyncStatus | None = None) -> tuple[str, bool]:
     """-> (one-line status, is_problem) from the sync pacing state (no network, no secrets)."""
-    state = ratelimit.load() if state is None else state
-    if not paths.session_file().exists():
+    st = api.sync_status() if st is None else st
+    if not st.signed_in:
         return "Not signed in - run `icp login` in a terminal", True
-    if state.get("needs_login"):
+    if st.needs_login:
         return "Sign-in expired - run `icp login` in a terminal", True
-    vault = paths.vault_file()
-    last = state.get("last_success") or (vault.stat().st_mtime if vault.exists() else None)
-    text = f"Synced {relative_time(last, now)}"
-    if state.get("failures") and state.get("last_error"):
-        return f"{text} - last sync failed: {state['last_error']}", True
+    text = f"Synced {relative_time(st.last_success or st.vault_mtime, st.now)}"
+    if st.failures and st.last_error:
+        return f"{text} - last sync failed: {st.last_error}", True
     return text, False

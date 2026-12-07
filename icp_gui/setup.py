@@ -16,13 +16,29 @@ import sys
 import time
 from pathlib import Path
 
-from .. import paths, ratelimit
+from icp import api
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 DEFAULT_ANISETTE_URL = "http://127.0.0.1:6970"
 STALE_AFTER = 24 * 3600
-REPO = Path(__file__).resolve().parents[2]   # the source checkout, for host/ and desktop/
-_ICLOUD_AUTH_TOKEN = "com.apple.gs.icloud.auth"
+GUI_REPO = Path(__file__).resolve().parents[1]   # this checkout, for desktop/
+
+
+def core_dir() -> Path:
+    """The iCloud-Keychain-for-Linux checkout that `icp` is installed from (editable install),
+    for its extension/ and host/ folders, which aren't part of the Python package. $ICP_SOURCE
+    overrides it."""
+    if os.environ.get("ICP_SOURCE"):
+        return Path(os.environ["ICP_SOURCE"]).expanduser().resolve()
+    import icp
+    return Path(icp.__file__).resolve().parents[1]
+
+
+CORE = core_dir()
+
+
+def core_has_extension() -> bool:
+    return (CORE / "extension" / "manifest.json").exists() and (CORE / "host").is_dir()
 
 TERMINALS = (
     ("konsole", ["-e"]), ("gnome-terminal", ["--"]), ("kgx", ["--"]), ("kitty", []),
@@ -168,22 +184,17 @@ def login_command(anisette_url: str) -> list[str]:
 
 def account_info() -> list[tuple[str, str]]:
     """(label, value) rows about the signed-in account; no secrets."""
-    from ..auth import session
-    from ..octagon import client as octagon
-
     try:
-        s = session.load()
-    except Exception as e:  # noqa: BLE001 - keyring locked or key mismatch
+        a = api.account()
+    except api.Unavailable as e:  # keyring locked or key mismatch
         return [("Account", f"unavailable ({e})")]
-    if not s:
+    if not a:
         return [("Account", "not signed in")]
-    rows = [("Apple ID", str(s.get("username") or "")),
-            ("Signed in", time.strftime("%-d %B %Y", time.localtime(s.get("logged_in_at", 0)))),
-            ("Keychain", "joined" if octagon.is_joined(s) or (s.get("octagon") or {}).get("peer_id")
-             else "not joined")]
-    token = (s.get("app_tokens") or {}).get(_ICLOUD_AUTH_TOKEN) or {}
-    if token.get("expiry"):
-        exp = token["expiry"] / 1000
+    rows = [("Apple ID", a.username),
+            ("Signed in", time.strftime("%-d %B %Y", time.localtime(a.signed_in_at))),
+            ("Keychain", "joined" if a.joined else "not joined")]
+    if a.token_expires:
+        exp = a.token_expires
         state = "valid until" if exp > time.time() else "expired on"
         rows.append(("iCloud sign-in", f"{state} {time.strftime('%-d %B %Y', time.localtime(exp))}"))
     return rows
@@ -233,7 +244,8 @@ def run_checks(anisette_url: str, now: float | None = None) -> list[Check]:
 
     # 4-6. Signed in, joined, sign-in still valid.
     login = shlex.join(login_command(url))
-    signed_in = paths.session_file().exists()
+    status = api.sync_status(now)
+    signed_in = status.signed_in
     if not signed_in:
         checks.append(Check("signed_in", "Signed in to iCloud", FAIL,
                             "Sign in once in a terminal: Apple ID, password, 2FA code and a "
@@ -242,11 +254,9 @@ def run_checks(anisette_url: str, now: float | None = None) -> list[Check]:
     else:
         joined = None
         try:
-            from ..auth import session
-            from ..octagon import client as octagon
-            s = session.load() or {}
-            joined = octagon.is_joined(s) or bool((s.get("octagon") or {}).get("peer_id"))
-        except Exception as e:  # noqa: BLE001
+            account = api.account()
+            joined = bool(account and account.joined)
+        except api.Unavailable as e:
             checks.append(Check("signed_in", "Signed in to iCloud", FAIL,
                                 f"The saved sign-in can't be opened: {e}", command=login,
                                 action="login", action_label="Open terminal"))
@@ -258,21 +268,19 @@ def run_checks(anisette_url: str, now: float | None = None) -> list[Check]:
                                 action="" if joined else "login",
                                 action_label="" if joined else "Open terminal"))
 
-    state = ratelimit.load()
-    if signed_in and state.get("needs_login"):
+    if signed_in and status.needs_login:
         checks.append(Check("login_valid", "Sign-in is current", FAIL,
                             "Apple needs you to sign in again; syncing is paused until then.",
                             command=login, action="login", action_label="Open terminal"))
 
     # 7-8. Vault freshness and the last sync.
-    vault = paths.vault_file()
     if signed_in:
-        if not vault.exists():
+        if status.vault_mtime is None:
             checks.append(Check("vault", "Passwords downloaded", FAIL, "Nothing synced yet.",
                                 command=f"{shlex.quote(icp_bin())} sync", action="sync",
                                 action_label="Sync now"))
         else:
-            age = now - (state.get("last_success") or vault.stat().st_mtime)
+            age = now - (status.last_success or status.vault_mtime)
             stale = age > STALE_AFTER
             checks.append(Check("vault", "Passwords are up to date", WARN if stale else OK,
                                 f"Last synced {int(age // 3600)} hours ago" if stale
@@ -280,23 +288,30 @@ def run_checks(anisette_url: str, now: float | None = None) -> list[Check]:
                                 command=f"{shlex.quote(icp_bin())} sync" if stale else "",
                                 action="sync" if stale else "",
                                 action_label="Sync now" if stale else ""))
-        if state.get("failures") and state.get("last_error"):
-            checks.append(Check("last_sync", "Last sync failed", WARN, state["last_error"],
+        if status.failures and status.last_error:
+            checks.append(Check("last_sync", "Last sync failed", WARN, status.last_error,
                                 command=f"{shlex.quote(icp_bin())} sync --force",
                                 action="sync", action_label="Try again"))
 
     # 9. Secrets kept in the login keyring rather than a key file.
-    if paths.fallback_key_file().exists():
+    if not api.keyring_in_use():
         checks.append(Check("keyring", "Secrets stored in your login keyring", WARN,
                             "The login keyring wasn't available, so the encryption key is in "
-                            f"{paths.fallback_key_file()} instead. Make sure a Secret Service "
+                            f"a file in {api.data_dir()} instead. Make sure a Secret Service "
                             "(KWallet or GNOME Keyring) is running."))
     else:
         checks.append(Check("keyring", "Secrets stored in your login keyring", OK,
                             "The vault key is kept in the Secret Service"))
 
-    # 10. Browser extension: added and connected in at least one browser.
+    # 10. Browser extension: added and connected in at least one browser. Its files come from the
+    # icp source checkout, so that has to be found first.
     from . import browsers
+    if not core_has_extension():
+        checks.append(Check("browser", "Browser autofill", WARN,
+                            f"The extension files weren't found in {CORE}. Install icp from its "
+                            "source checkout (pip install -e), or set ICP_SOURCE to that folder.",
+                            command="set -Ux ICP_SOURCE ~/src/iCloud-Keychain-for-Linux"))
+        return _launcher_check(checks)
     ready, found = browsers.any_connected()
     if ready:
         detail = f"Set up in {ready} of {found} browser{'s' if found != 1 else ''}"
@@ -308,13 +323,17 @@ def run_checks(anisette_url: str, now: float | None = None) -> list[Check]:
                         action="" if ready else "open_extension",
                         action_label="" if ready else "Set up"))
 
+    return _launcher_check(checks)
+
+
+def _launcher_check(checks: list[Check]) -> list[Check]:
     # 11. App menu entry.
     has_launcher = launcher_file().exists()
     checks.append(Check("launcher", "In your application menu", OK if has_launcher else WARN,
                         str(launcher_file()) if has_launcher else
                         "Add iCloud Passwords to your desktop's app launcher.",
                         command="" if has_launcher else
-                        f"{shlex.quote(str(REPO / 'desktop' / 'install.sh'))}",
+                        f"{shlex.quote(str(GUI_REPO / 'desktop' / 'install.sh'))}",
                         action="" if has_launcher else "install_launcher",
                         action_label="" if has_launcher else "Add"))
     return checks

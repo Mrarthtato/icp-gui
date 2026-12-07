@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QVBoxLayout, QWidget)
 
-from .. import paths
+from icp import api
 from . import setup
 from .widgets import Card, Row, Switch, pill, repolish
 
@@ -203,8 +203,8 @@ class SettingsPage(QWidget):
         card = Card()
         folder = pill("Open folder", "Open the folder with the encrypted vault and settings")
         folder.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.config_dir()))))
-        card.add(_control_row("Data folder", str(paths.config_dir()), folder))
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(api.data_dir()))))
+        card.add(_control_row("Data folder", str(api.data_dir()), folder))
         col.addWidget(card)
         col.addStretch(1)
 

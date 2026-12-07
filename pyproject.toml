@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "icp-gui"
+version = "0.1.0"
+description = "Desktop app for iCloud Keychain for Linux (icp)"
+requires-python = ">=3.10"
+license = { file = "LICENSE.md" }
+dependencies = [
+    "PySide6-Essentials>=6.6",
+    # icp comes from its source checkout (pip install -e), which also holds the browser
+    # extension and native host this app sets up. Needs the public API in icp.api.
+    "icp-linux",
+]
+
+[project.scripts]
+icp-gui = "icp_gui.app:main"
+
+[tool.setuptools.packages.find]
+include = ["icp_gui*"]

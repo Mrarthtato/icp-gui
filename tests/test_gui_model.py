@@ -3,13 +3,11 @@
 Run: .venv/bin/python -m unittest tests.test_gui_model
 """
 
-import os
-import tempfile
 import unittest
 
-from icp.gui import model
-from icp.hme.client import HmeAlias
-from icp.vault.host import Credential
+from icp_gui import model
+from icp import api
+from icp.api import Alias as HmeAlias, Credential
 
 LOGIN = Credential("github.com", "alice", "pw", "GitHub", mdat=1.0)
 CODED = Credential("example.com", "bob", "pw", "Example", totp="otpauth://totp/x?secret=JBSWY3DP")
@@ -76,23 +74,13 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(model.website(LOGIN), "github.com")
 
 
+def status(**kw):
+    base = dict(signed_in=True, last_success=None, last_attempt=None, next_allowed=None,
+                failures=0, needs_login=False, last_error="", vault_mtime=None, now=1030)
+    return api.SyncStatus(**{**base, **kw})
+
+
 class StatusTests(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self._old = os.environ.get("XDG_CONFIG_HOME")
-        os.environ["XDG_CONFIG_HOME"] = self._tmp.name
-
-    def tearDown(self):
-        if self._old is None:
-            os.environ.pop("XDG_CONFIG_HOME", None)
-        else:
-            os.environ["XDG_CONFIG_HOME"] = self._old
-        self._tmp.cleanup()
-
-    def _sign_in(self):
-        from icp import paths
-        paths.session_file().write_bytes(b"x")
-
     def test_relative_time(self):
         self.assertEqual(model.relative_time(None), "never")
         self.assertEqual(model.relative_time(100, now=130), "just now")
@@ -101,22 +89,20 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(model.relative_time(1, now=1 + 86400), "1 day ago")
 
     def test_not_signed_in(self):
-        text, problem = model.sync_status({})
+        text, problem = model.sync_status(status(signed_in=False))
         self.assertTrue(problem)
         self.assertIn("icp login", text)
 
     def test_needs_login(self):
-        self._sign_in()
-        text, problem = model.sync_status({"needs_login": True})
+        text, problem = model.sync_status(status(needs_login=True))
         self.assertTrue(problem)
         self.assertIn("expired", text)
 
     def test_ok_and_failed(self):
-        self._sign_in()
-        self.assertEqual(model.sync_status({"last_success": 1000}, now=1030),
-                         ("Synced just now", False))
+        self.assertEqual(model.sync_status(status(last_success=1000)), ("Synced just now", False))
+        self.assertEqual(model.sync_status(status(vault_mtime=1000)), ("Synced just now", False))
         text, problem = model.sync_status(
-            {"last_success": 1000, "failures": 2, "last_error": "sync failed: boom"}, now=1030)
+            status(last_success=1000, failures=2, last_error="sync failed: boom"))
         self.assertTrue(problem)
         self.assertIn("boom", text)
 

@@ -1,4 +1,4 @@
-"""Offline tests for the desktop app's setup checklist and startup helpers (icp/gui/setup.py).
+"""Offline tests for the desktop app's setup checklist and startup helpers (icp_gui/setup.py).
 systemd, the anisette probe and browser registration are stubbed; files go to temp dirs.
 
 Run: .venv/bin/python -m unittest tests.test_gui_setup
@@ -10,7 +10,8 @@ import time
 import unittest
 from unittest import mock
 
-from icp.gui import setup
+from icp import api
+from icp_gui import setup
 
 
 class _TempHome(unittest.TestCase):
@@ -31,7 +32,7 @@ def _stub(services=(), state=(False, False), probe=(True, "responding"), hosts=(
     return [mock.patch.object(setup, "anisette_services", return_value=list(services)),
             mock.patch.object(setup, "service_state", return_value=state),
             mock.patch.object(setup, "probe_anisette", return_value=probe),
-            mock.patch("icp.gui.browsers.any_connected",
+            mock.patch("icp_gui.browsers.any_connected",
                        return_value=(len(hosts), len(hosts) + 1))]
 
 
@@ -73,11 +74,13 @@ class ChecklistTests(_TempHome):
         self.assertIn("ICP_ANISETTE_URL=http://127.0.0.1:6970", c.command)
 
     def test_stale_vault_offers_sync(self):
-        from icp import paths, ratelimit
-        paths.session_file().write_bytes(b"x")
-        paths.vault_file().write_bytes(b"x")
-        ratelimit.save({"last_success": time.time() - 3 * 86400})
-        with mock.patch("icp.auth.session.load", return_value={"octagon": {"peer_id": "p"}}):
+        old = time.time() - 3 * 86400
+        st = api.SyncStatus(signed_in=True, last_success=old, last_attempt=old, next_allowed=None,
+                            failures=0, needs_login=False, last_error="", vault_mtime=old,
+                            now=time.time())
+        account = api.Account("me@icloud.com", old, True, None)
+        with mock.patch.object(api, "sync_status", return_value=st), \
+                mock.patch.object(api, "account", return_value=account):
             checks = self.checks()
         self.assertEqual(checks["signed_in"].state, setup.OK)
         self.assertEqual((checks["vault"].state, checks["vault"].action), (setup.WARN, "sync"))
@@ -89,6 +92,13 @@ class ChecklistTests(_TempHome):
         missing = self.checks()["browser"]
         self.assertEqual((missing.state, missing.action), (setup.WARN, "open_extension"))
         self.assertEqual(checks["launcher"].action, "install_launcher")
+
+    def test_missing_core_checkout(self):
+        with mock.patch.object(setup, "CORE", setup.Path(self._tmp.name)):
+            checks = self.checks(hosts=["Zen"])
+        self.assertEqual(checks["browser"].state, setup.WARN)
+        self.assertIn("ICP_SOURCE", checks["browser"].command)
+        self.assertIn("launcher", checks)
 
     def test_summary(self):
         checks = [setup.Check("a", "", setup.FAIL), setup.Check("b", "", setup.WARN),

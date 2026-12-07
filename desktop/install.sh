@@ -11,7 +11,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/.venv/bin/icp-gui"
 [ -x "$BIN" ] || BIN="$(command -v icp-gui || true)"
 if [ -z "$BIN" ]; then
-  echo "icp-gui not found - install it first: .venv/bin/pip install -e '.[gui]'" >&2
+  echo "icp-gui not found - install it first: .venv/bin/pip install -e ." >&2
   exit 1
 fi
 
