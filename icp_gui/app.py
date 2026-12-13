@@ -484,15 +484,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(body)
         self.toast = _Toast(body)
 
-        # --- shortcuts ---
-        for keys, slot in ((QKeySequence.Find, self._focus_search),
-                           ("Ctrl+B", lambda: self._view_call("copy_username")),
-                           ("Ctrl+T", lambda: self._view_call("copy_code")),
-                           ("Ctrl+R", self.start_sync), (QKeySequence.Refresh, self.start_sync),
-                           (QKeySequence.Quit, self.close)):
-            a = QAction(self, shortcut=QKeySequence(keys))
-            a.triggered.connect(slot)
-            self.addAction(a)
+        self._build_menus()
         # Ctrl+C copies the password only from the list, so text in fields still copies normally.
         copy_secret = QAction(self.entries, shortcut=QKeySequence.Copy,
                               shortcutContext=Qt.WidgetShortcut)
@@ -512,6 +504,35 @@ class MainWindow(QMainWindow):
         self._ticker = QTimer(self, interval=1000, timeout=self._tick)
         self._ticker.start()
         QTimer.singleShot(300, self.settings_page.refresh)  # flags setup problems in the sidebar
+
+    # --- menu bar ---
+    def _build_menus(self) -> None:
+        """File, Edit and View menus. Plasma shows them in the top bar's global menu."""
+        def add(menu, text, slot, *keys):
+            action = menu.addAction(text)
+            if keys:
+                action.setShortcuts([QKeySequence(k) for k in keys])
+                self.addAction(action)  # shortcuts keep working if the bar is not in the window
+            action.triggered.connect(lambda *_: slot())
+            return action
+
+        bar = self.menuBar()
+        file = bar.addMenu("&File")
+        add(file, "Sync Now", self.start_sync, "Ctrl+R", QKeySequence.Refresh)
+        file.addSeparator()
+        add(file, "Quit", self.close, QKeySequence.Quit)
+
+        edit = bar.addMenu("&Edit")
+        add(edit, "Copy Username", lambda: self._view_call("copy_username"), "Ctrl+B")
+        add(edit, "Copy Password", self._copy_primary)
+        add(edit, "Copy Verification Code", lambda: self._view_call("copy_code"), "Ctrl+T")
+        edit.addSeparator()
+        add(edit, "Find", self._focus_search, QKeySequence.Find)
+
+        view = bar.addMenu("&View")
+        add(view, "Passwords", self.show_passwords)
+        add(view, "Browser Extension", lambda: self.show_page("extension"))
+        add(view, "Settings", self.show_settings)
 
     # --- pages and preferences ---
     def show_page(self, name: str) -> None:
