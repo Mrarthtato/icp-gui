@@ -294,12 +294,13 @@ def run_checks(anisette_url: str, now: float | None = None) -> list[Check]:
                                 action="sync", action_label="Try again"))
 
     # 9. Secrets kept in the login keyring rather than a key file.
-    if not api.keyring_in_use():
+    keyring = api.keyring_in_use()  # None: no key yet, nothing stored
+    if keyring is False:
         checks.append(Check("keyring", "Secrets stored in your login keyring", WARN,
                             "The login keyring wasn't available, so the encryption key is in "
                             f"a file in {api.data_dir()} instead. Make sure a Secret Service "
                             "(KWallet or GNOME Keyring) is running."))
-    else:
+    elif keyring:
         checks.append(Check("keyring", "Secrets stored in your login keyring", OK,
                             "The vault key is kept in the Secret Service"))
 
