@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 
 try:
     from PySide6.QtCore import (QMimeData, QProcess, QProcessEnvironment, QRectF, QSettings, QSize,
-                                Qt, QTimer, QUrl)
+                                Qt, QTimer, QUrl, Signal)
     from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QFontDatabase,
                                QGuiApplication, QIcon, QKeySequence, QPainter, QPainterPath,
                                QPen)
@@ -28,7 +29,7 @@ except ImportError:  # pragma: no cover - reported by main()
     QApplication = None
 
 from icp import api
-from . import model
+from . import beta, model, wifi
 from .widgets import Card, Row, Switch, icon, pill, repolish, rounded
 
 APP_ID = "icp-gui"
@@ -226,7 +227,16 @@ class CredentialView(QWidget):
 
         self.site = self.card.add(Row("Website", self.open_site, "Open in your browser"))
         self.site.add(pill("Open", "Open in your browser")).clicked.connect(self.open_site)
+
+        self.network = self.card.add(Row("This computer"))
+        self.network.value.setText("Save this network to NetworkManager")
+        self.save_network = self.network.add(pill("Save", "Add this Wi-Fi network"))
+        self.save_network.clicked.connect(self.save_wifi)
         col.addWidget(self.card)
+
+        self.edit_button = pill("Edit… (beta)", "Change this login in iCloud Keychain")
+        self.edit_button.clicked.connect(lambda: window.open_login_dialog(self._cred))
+        col.addWidget(self.edit_button, 0, Qt.AlignLeft)
 
         self.meta = Card()
         self.group = self.meta.add(Row("Shared group"))
@@ -259,7 +269,11 @@ class CredentialView(QWidget):
         self._set_revealed(False)
         self.site.value.setText(site)
         self.card.show_rows({self.user: bool(c.username), self.code: bool(c.totp),
-                             self.site: bool(site), self.password: bool(c.password)})
+                             self.site: bool(site), self.password: bool(c.password),
+                             self.network: api.is_wifi_password(c.domain) and bool(c.password)})
+        # Shared group entries and Wi-Fi networks can't be written.
+        self.edit_button.setVisible(self._w.beta_write and not c.group
+                                    and not api.is_wifi_password(c.domain))
         self.group.value.setText(c.group)
         self.modified.value.setText(
             time.strftime("%-d %B %Y at %H:%M", time.localtime(c.mdat)) if c.mdat else "")
@@ -291,6 +305,11 @@ class CredentialView(QWidget):
         site = model.website(self._cred) if self._cred else ""
         if site:
             QDesktopServices.openUrl(QUrl(site if "://" in site else f"https://{site}"))
+
+    def save_wifi(self) -> None:
+        if self._cred:
+            # A Wi-Fi item's account is the network's name.
+            self._w.save_wifi(self._cred.username or self._cred.title, self._cred.password)
 
     def copy_username(self) -> None:
         if self._cred and self._cred.username:
@@ -367,6 +386,8 @@ class _Toast(QLabel):
 
 
 class MainWindow(QMainWindow):
+    wifi_saved = Signal(str, str)  # network name, error message (or "" / "exists")
+
     def __init__(self):
         super().__init__()
         self.prefs = QSettings("icp", APP_ID)
@@ -377,6 +398,8 @@ class MainWindow(QMainWindow):
                                                       CLIPBOARD_CLEAR_SECONDS))
         self.anisette_url = str(self.prefs.value("anisette_url", "")
                                 or os.environ.get("ICP_ANISETTE_URL", ""))
+        self.beta_backend = beta.backend_dir()
+        self.beta_write = bool(self.beta_backend) and self.prefs.value("beta_write") == "true"
         self.t = theme.apply(QApplication.instance(), self.theme_mode)
         self.setWindowTitle("iCloud Passwords")
         self.setWindowIcon(icon("dialog-password", "password-manager", "keepassxc"))
@@ -406,6 +429,11 @@ class MainWindow(QMainWindow):
         self.sync_button.setIcon(icon("view-refresh"))
         self.sync_button.clicked.connect(self.start_sync)
         sl.addWidget(self.sync_button)
+        self.new_button = pill("New login (beta)", "Add a login to iCloud Keychain")
+        self.new_button.setIcon(icon("list-add"))
+        self.new_button.clicked.connect(lambda: self.open_login_dialog(None))
+        self.new_button.setVisible(self.beta_write)
+        sl.addWidget(self.new_button)
         self.extension_button = pill("Browser Extension", "Set up autofill in your browsers",
                                      checkable=True)
         self.extension_button.setIcon(icon("internet-web-browser", "applications-internet"))
@@ -483,6 +511,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(split)
         self.setCentralWidget(body)
         self.toast = _Toast(body)
+        self.wifi_saved.connect(self._wifi_saved)
 
         self._build_menus()
         # Ctrl+C copies the password only from the list, so text in fields still copies normally.
@@ -575,6 +604,18 @@ class MainWindow(QMainWindow):
     def set_anisette_url(self, url: str) -> None:
         self.anisette_url = url
         self.prefs.setValue("anisette_url", url)
+
+    def set_beta_write(self, on: bool) -> None:
+        self.beta_write = on and bool(self.beta_backend)
+        self.prefs.setValue("beta_write", "true" if self.beta_write else "false")
+        self.new_button.setVisible(self.beta_write)
+        self._show_current()
+
+    def open_login_dialog(self, credential) -> None:
+        if not self.beta_write:
+            return
+        from .beta_ui import LoginDialog
+        LoginDialog(self, self.beta_backend, credential).exec()
 
     def set_setup_state(self, problems: int) -> None:
         self._setup_problems = problems
@@ -728,6 +769,26 @@ class MainWindow(QMainWindow):
             self.toast.show_message(f"Sync {last}" if last else "Sync skipped", 5000)
         else:
             QMessageBox.warning(self, "Sync failed", last or "The sync did not complete.")
+
+    # --- Wi-Fi ---
+    def save_wifi(self, ssid: str, password: str) -> None:
+        def work():
+            try:
+                result = "" if wifi.save(ssid, password) else "exists"
+            except wifi.WifiError as e:
+                result = str(e)
+            self.wifi_saved.emit(ssid, result)
+
+        self.toast.show_message(f"Saving {ssid}…")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _wifi_saved(self, ssid: str, result: str) -> None:
+        if not result:
+            self.toast.show_message(f"{ssid} saved to this computer", 4000)
+        elif result == "exists":
+            self.toast.show_message(f"{ssid} is already saved on this computer", 4000)
+        else:
+            QMessageBox.warning(self, "Couldn't save network", result)
 
     # --- clipboard ---
     def copy(self, text: str, what: str, secret: bool = True) -> None:

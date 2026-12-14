@@ -31,7 +31,8 @@ Run it with `.venv/bin/icp-gui`. If `icp` isn't an editable install from its che
 
 - **Passwords:** sidebar sections for All Passwords, Verification Codes, Shared Groups, Wi-Fi
   and Hide My Email. Search covers title, site, username, group and notes, never passwords.
-  Click a field to copy it. The list reloads by itself when a sync from the browser helper or
+  Click a field to copy it. A Wi-Fi network can be saved to NetworkManager, as a WPA/WPA2
+  personal network. The list reloads by itself when a sync from the browser helper or
   a terminal updates the vault. Light and dark themes follow the system or can be set in
   Settings.
 - **Settings:** a setup checklist (anisette server, sign-in, sync, keyring, browser autofill,
@@ -41,6 +42,18 @@ Run it with `.venv/bin/icp-gui`. If `icp` isn't an editable install from its che
 - **Browser Extension:** finds Firefox, Zen, LibreWolf, Floorp, Waterfox, Chrome, Chromium,
   Brave, Edge, Vivaldi, Opera, Helium and Thorium, including Flatpak and Snap installs. It
   shows whether autofill is set up in each, and walks you through adding the extension.
+
+### Beta: editing and adding logins
+
+Off by default, under Settings, Beta. Turning it on means holding a red box for three seconds and
+typing "I understand the risks". **It writes to your real iCloud Keychain**, so a bug can
+corrupt or lose entries on all your devices. Every save is previewed and confirmed first.
+
+Upstream `icp` is read-only, so this needs a second checkout containing the write code from its
+closed pull requests [18](https://github.com/Sank6/iCloud-Keychain-for-Linux/pull/18) and
+[19](https://github.com/Sank6/iCloud-Keychain-for-Linux/pull/19), placed next to the normal one
+with `-write` added to its name (or pointed to by `ICP_WRITE_SOURCE`). Reading and syncing keep
+using the normal checkout. Shared group entries and Wi-Fi networks can't be edited.
 
 Keyboard: **Ctrl+F** search, **Ctrl+C** copy password (from the list), **Ctrl+B** copy
 username, **Ctrl+T** copy code, **Ctrl+R** sync.

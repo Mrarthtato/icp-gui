@@ -10,6 +10,7 @@ requires-python = ">=3.10"
 license = { file = "LICENSE.md" }
 dependencies = [
     "PySide6-Essentials>=6.6",
+    "jeepney>=0.8",  # D-Bus, to save Wi-Fi networks to NetworkManager
     # icp comes from its source checkout (pip install -e), which also holds the browser
     # extension and native host this app sets up. Needs the public API in icp.api.
     "icp-linux",

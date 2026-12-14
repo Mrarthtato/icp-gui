@@ -182,6 +182,21 @@ class SettingsPage(QWidget):
         col.addWidget(card)
         col.addSpacing(12)
 
+        col.addWidget(_section("Beta"))
+        card = Card()
+        self.beta_switch = Switch(window, "Edit and add logins (writes to iCloud)")
+        self.beta_switch.setChecked(window.beta_write)
+        self.beta_switch.setEnabled(window.beta_backend is not None)
+        self.beta_switch.toggled.connect(self._toggle_beta)
+        card.add(_control_row(
+            "Edit and add logins",
+            "⚠ Experimental. Writes to your real iCloud Keychain on all your devices."
+            if window.beta_backend else
+            "Needs the write-enabled icp checkout; set ICP_WRITE_SOURCE to its folder.",
+            self.beta_switch))
+        col.addWidget(card)
+        col.addSpacing(12)
+
         col.addWidget(_section("Startup"))
         card = Card()
         self.gui_switch = Switch(window, "Open iCloud Passwords when you log in")
@@ -274,6 +289,17 @@ class SettingsPage(QWidget):
             row.value.setText(value)
             self.account_card.add(row)
         self.account_card.show_rows({})
+
+    def _toggle_beta(self, on: bool) -> None:
+        if on:
+            from .beta_ui import confirm_enable
+            if not confirm_enable(self):
+                self.beta_switch.blockSignals(True)
+                self.beta_switch.setChecked(False)
+                self.beta_switch.blockSignals(False)
+                self.beta_switch.update()
+                return
+        self._w.set_beta_write(on)
 
     # --- actions ---
     def run_action(self, action: str) -> None:
